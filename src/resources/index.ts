@@ -9,7 +9,7 @@ export function registerResources(server: McpServer): void {
         RESOURCE_URI,
         {
             description:
-                "Available AML tools, actions, and the blockchains screen-transaction and the exposure actions support",
+                "Available AML and KYT tools, actions, and the blockchains each screen, exposure and KYT check action supports",
         },
         (uri) => ({
             contents: [

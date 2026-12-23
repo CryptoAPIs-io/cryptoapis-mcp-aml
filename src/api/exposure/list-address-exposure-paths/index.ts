@@ -6,7 +6,7 @@ export type ListAddressExposurePathsInput = ListAddressExposurePathsRequest & Re
 export async function listAddressExposurePaths(client: CryptoApisHttpClient, input: ListAddressExposurePathsInput) {
     return client.request<unknown>(
         "GET",
-        `/aml/exposure/${input.blockchain}/${encodeURIComponent(input.address)}/paths`,
+        `/exposure/${input.blockchain}/${encodeURIComponent(input.address)}/paths`,
         {
             query: {
                 context: input.context,
@@ -14,6 +14,7 @@ export async function listAddressExposurePaths(client: CryptoApisHttpClient, inp
                 limit: input.limit,
                 startingAfter: input.startingAfter,
             },
+            host: "aml",
         }
     );
 }

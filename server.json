@@ -1,17 +1,17 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.CryptoAPIs-io/mcp-aml",
-  "description": "MCP server for AML address verification, transaction screening, and exposure checks via Crypto APIs",
+  "description": "MCP server for AML screening, exposure checks, and KYT transfer/withdrawal monitoring",
   "repository": {
     "url": "https://github.com/CryptoAPIs-io/cryptoapis-mcp-aml",
     "source": "github"
   },
-  "version": "0.4.0",
+  "version": "0.5.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@cryptoapis-io/mcp-aml",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "transport": {
         "type": "stdio"
       },
@@ -22,6 +22,13 @@
           "format": "string",
           "isSecret": true,
           "name": "CRYPTOAPIS_API_KEY"
+        },
+        {
+          "description": "AML host base URL (defaults to https://aml.cryptoapis.io)",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false,
+          "name": "CRYPTOAPIS_AML_BASE_URL"
         }
       ]
     }

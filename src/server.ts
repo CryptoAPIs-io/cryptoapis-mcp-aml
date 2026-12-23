@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
-import { CryptoApisHttpClient, formatCreditsForDescription, loadSharedConfig, McpLogger, startHttpServer } from "@cryptoapis-io/mcp-shared";
+import { CryptoApisHttpClient, loadSharedConfig, McpLogger, startHttpServer } from "@cryptoapis-io/mcp-shared";
 import { tools } from "./tools/index.js";
 import { registerResources } from "./resources/index.js";
 import { registerPrompts } from "./prompts/index.js";
@@ -27,14 +27,12 @@ const CRYPTOAPIS_SERVER_INFO = {
     ],
 };
 
-function buildServer(client: CryptoApisHttpClient) {
+export function buildServer(client: CryptoApisHttpClient) {
     const server = new McpServer(CRYPTOAPIS_SERVER_INFO);
     const logger = new McpLogger((params) => server.sendLoggingMessage(params), CRYPTOAPIS_SERVER_INFO.name);
 
     for (const t of tools) {
-        const description =
-            t.credits != null ? `${t.description}\n\n${formatCreditsForDescription(t.credits)}` : t.description;
-        server.registerTool(t.name, { title: t.title, description, inputSchema: t.inputSchema, annotations: t.annotations }, (input: Record<string, unknown>) => {
+        server.registerTool(t.name, { title: t.title, description: t.description, inputSchema: t.inputSchema, annotations: t.annotations }, (input: Record<string, unknown>) => {
             logger.logDebug({ tool: t.name, event: "tool_call", input });
             return t.handler(client, logger)(input as never).catch((err: unknown) => {
                 logger.logError(err instanceof Error ? err.message : String(err), {

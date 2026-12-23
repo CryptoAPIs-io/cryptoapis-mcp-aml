@@ -1,18 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
-import { McpLogger } from "@cryptoapis-io/mcp-shared";
-import { amlTool } from "../dist/tools/aml/index.js";
+import { CryptoApisError, McpLogger } from "@cryptoapis-io/mcp-shared";
+import { amlTool, AML_CHECK_UNITS } from "../dist/tools/aml/index.js";
 import { AmlToolSchema } from "../dist/tools/aml/schema.js";
 import { AML_EXPOSURE_BLOCKCHAINS } from "../dist/api/exposure/types.js";
 import { AML_SCREENABLE_BLOCKCHAINS } from "../dist/api/transactions/screen-transaction/types.js";
+import { escapeRegex, renderChecksPerUnit } from "./checks-render.mjs";
 
 function makeFakeClient() {
     return {
         calls: [],
+        supportsHost(host) {
+            return host === "aml";
+        },
         async request(method, path, opts) {
-            this.calls.push({ method, path, query: opts?.query });
-            return { data: { ok: true }, creditsConsumed: 1, creditsAvailable: 100, responseTime: 1, throughputUsage: 1 };
+            this.calls.push({ method, path, query: opts?.query, host: opts?.host });
+            return { data: { ok: true }, checksConsumed: 1, checksAvailable: 100, responseTime: 1, throughputUsage: 1 };
         },
     };
 }
@@ -58,14 +64,138 @@ test("the aml tool action enum contains all four actions", () => {
     assert.strictEqual(result4.success, true);
 });
 
-test("the credits map has the expected values", () => {
-    assert.strictEqual(amlTool.credits["get-address-exposure"], 200000);
-    assert.strictEqual(amlTool.credits["list-address-exposure-paths"], 100000);
-    assert.strictEqual(amlTool.credits["verify-address"], 200000);
-    assert.strictEqual(amlTool.credits["screen-transaction"], 500000);
+test("the aml tool has checks with the expected values and no credits", () => {
+    assert.strictEqual(amlTool.checks["verify-address"], 1);
+    assert.strictEqual(amlTool.checks["get-address-exposure"], 1);
+    assert.strictEqual(amlTool.checks["list-address-exposure-paths"], 0.5);
+    assert.strictEqual(amlTool.checks["screen-transaction"], 2);
+    assert.strictEqual(amlTool.credits, undefined);
 });
 
-test("get-address-exposure issues GET /aml/exposure/<blockchain>/<address> with context query", async () => {
+test("the aml tool description states costs in checks, not credits", () => {
+    const description = amlTool.description;
+    for (const [action, cost] of Object.entries(amlTool.checks)) {
+        assert.match(description, new RegExp(`${action}: ${escapeRegex(cost)}`));
+    }
+    assert.match(description, /checks/i);
+    assert.doesNotMatch(description, /credit/i);
+});
+
+test("the aml tool description states the checks cost per unit for every action", () => {
+    const description = amlTool.description;
+    for (const action of Object.keys(amlTool.checks)) {
+        assert.match(description, new RegExp(`• ${action}: ${escapeRegex(renderChecksPerUnit(amlTool, action))}`));
+    }
+});
+
+test("the aml tool description pins each action's cost and unit literally", () => {
+    assert.deepStrictEqual(AML_CHECK_UNITS, {
+        "get-address-exposure": "request",
+        "list-address-exposure-paths": "page",
+    });
+
+    const description = amlTool.description;
+    assert.ok(description.includes("\n• verify-address: 1 check per call\n"));
+    assert.ok(description.includes("\n• screen-transaction: 2 checks per call\n"));
+    assert.ok(description.includes("\n• get-address-exposure: 1 check per request\n"));
+    assert.ok(description.includes("\n• list-address-exposure-paths: 0.5 checks per page\n"));
+});
+
+test("the aml tool description contains the checks block exactly once", () => {
+    const occurrences = amlTool.description.split("Checks by action:").length - 1;
+    assert.strictEqual(occurrences, 1);
+});
+
+test("the server-registered aml tool description contains the checks block exactly once", async () => {
+    const { buildServer } = await import("../dist/server.js");
+    const fakeClient = makeFakeClient();
+    const { server } = buildServer(fakeClient);
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const mcpClient = new Client({ name: "test-client", version: "0.0.0" });
+    await Promise.all([mcpClient.connect(clientTransport), server.connect(serverTransport)]);
+
+    const { tools } = await mcpClient.listTools();
+    const registeredDescription = tools.find((t) => t.name === "aml")?.description ?? "";
+    const occurrences = registeredDescription.split("Checks by action:").length - 1;
+    assert.strictEqual(occurrences, 1);
+
+    await mcpClient.close();
+    await server.close();
+});
+
+function makeSupportsHostFalseFakeClient() {
+    return {
+        calls: [],
+        supportsHost() {
+            return false;
+        },
+        async request(method, path, opts) {
+            this.calls.push({ method, path, query: opts?.query, host: opts?.host });
+            return { data: { ok: true }, checksConsumed: 1, checksAvailable: 100, responseTime: 1, throughputUsage: 1 };
+        },
+    };
+}
+
+test("a client whose supportsHost exists but returns false makes every aml action reject before calling request", async () => {
+    const actions = [
+        { action: "verify-address", address: "0xabc123" },
+        { action: "screen-transaction", blockchain: "ethereum", transactionHash: "0xhash" },
+        { action: "get-address-exposure", blockchain: "ethereum", address: "0xabc123" },
+        { action: "list-address-exposure-paths", blockchain: "ethereum", address: "0xabc123" },
+    ];
+
+    for (const input of actions) {
+        const client = makeSupportsHostFalseFakeClient();
+        const handler = amlTool.handler(client, noopLogger);
+        await assert.rejects(
+            () => handler(input),
+            (err) => {
+                assert.ok(err instanceof CryptoApisError);
+                assert.strictEqual(err.code, "unsupported_aml_host");
+                assert.match(err.message, /upgrade @cryptoapis-io\/mcp-shared/i);
+                return true;
+            }
+        );
+        assert.strictEqual(client.calls.length, 0, `fake client must not be called for action ${input.action}`);
+    }
+});
+
+function makeOldShapedFakeClient() {
+    return {
+        calls: [],
+        async request(method, path, opts) {
+            this.calls.push({ method, path, query: opts?.query, host: opts?.host });
+            return { data: { ok: true }, creditsConsumed: 1, creditsAvailable: 100, responseTime: 1, throughputUsage: 1 };
+        },
+    };
+}
+
+test("an old-shaped client without supportsHost makes every aml action reject before calling request", async () => {
+    const actions = [
+        { action: "verify-address", address: "0xabc123" },
+        { action: "screen-transaction", blockchain: "ethereum", transactionHash: "0xhash" },
+        { action: "get-address-exposure", blockchain: "ethereum", address: "0xabc123" },
+        { action: "list-address-exposure-paths", blockchain: "ethereum", address: "0xabc123" },
+    ];
+
+    for (const input of actions) {
+        const client = makeOldShapedFakeClient();
+        const handler = amlTool.handler(client, noopLogger);
+        await assert.rejects(
+            () => handler(input),
+            (err) => {
+                assert.ok(err instanceof CryptoApisError);
+                assert.strictEqual(err.code, "unsupported_aml_host");
+                assert.match(err.message, /upgrade @cryptoapis-io\/mcp-shared/i);
+                return true;
+            }
+        );
+        assert.strictEqual(client.calls.length, 0, `fake client must not be called for action ${input.action}`);
+    }
+});
+
+test("get-address-exposure issues GET /exposure/<blockchain>/<address> against the AML host with context query", async () => {
     const client = makeFakeClient();
     const handler = amlTool.handler(client, noopLogger);
     await handler({ action: "get-address-exposure", blockchain: "ethereum", address: "0xabc123", context: "ctx-1" });
@@ -73,8 +203,9 @@ test("get-address-exposure issues GET /aml/exposure/<blockchain>/<address> with 
     assert.strictEqual(client.calls.length, 1);
     assert.deepStrictEqual(client.calls[0], {
         method: "GET",
-        path: "/aml/exposure/ethereum/0xabc123",
+        path: "/exposure/ethereum/0xabc123",
         query: { context: "ctx-1" },
+        host: "aml",
     });
 });
 
@@ -84,12 +215,12 @@ test("get-address-exposure encodeURIComponent-encodes an address with / and :", 
     await handler({ action: "get-address-exposure", blockchain: "bitcoin", address: "abc/def:123" });
 
     assert.strictEqual(client.calls.length, 1);
-    assert.strictEqual(client.calls[0].path, `/aml/exposure/bitcoin/${encodeURIComponent("abc/def:123")}`);
+    assert.strictEqual(client.calls[0].path, `/exposure/bitcoin/${encodeURIComponent("abc/def:123")}`);
     assert.ok(client.calls[0].path.includes("%2F"));
     assert.ok(client.calls[0].path.includes("%3A"));
 });
 
-test("list-address-exposure-paths issues GET .../paths with only the set query params", async () => {
+test("list-address-exposure-paths issues GET .../paths against the AML host with only the set query params", async () => {
     const client = makeFakeClient();
     const handler = amlTool.handler(client, noopLogger);
     await handler({
@@ -105,8 +236,9 @@ test("list-address-exposure-paths issues GET .../paths with only the set query p
     assert.strictEqual(client.calls.length, 1);
     assert.deepStrictEqual(client.calls[0], {
         method: "GET",
-        path: `/aml/exposure/solana/${encodeURIComponent("addr/with:specials")}/paths`,
+        path: `/exposure/solana/${encodeURIComponent("addr/with:specials")}/paths`,
         query: { context: "ctx-2", rootAddress: "root-addr", limit: 25, startingAfter: "cursor-1" },
+        host: "aml",
     });
 });
 
@@ -198,9 +330,79 @@ test("screen-transaction still accepts arbitrum (a screenable but non-exposure c
     assert.strictEqual(client.calls.length, 1);
     assert.deepStrictEqual(client.calls[0], {
         method: "GET",
-        path: "/aml/transactions/arbitrum/0xhash",
+        path: "/transactions/arbitrum/0xhash",
         query: { context: undefined },
+        host: "aml",
     });
     assert.ok(AML_SCREENABLE_BLOCKCHAINS.includes("arbitrum"));
     assert.ok(!AML_EXPOSURE_BLOCKCHAINS.includes("arbitrum"));
+});
+
+test("verify-address issues GET /addresses/<address> against the AML host", async () => {
+    const client = makeFakeClient();
+    const handler = amlTool.handler(client, noopLogger);
+    await handler({ action: "verify-address", address: "0xabc123" });
+
+    assert.strictEqual(client.calls.length, 1);
+    assert.deepStrictEqual(client.calls[0], {
+        method: "GET",
+        path: "/addresses/0xabc123",
+        query: { context: undefined },
+        host: "aml",
+    });
+});
+
+test("the result JSON carries checksConsumed/checksAvailable from the response metadata", async () => {
+    const client = makeFakeClient();
+    const handler = amlTool.handler(client, noopLogger);
+    const result = await handler({ action: "verify-address", address: "0xabc123" });
+
+    const body = JSON.parse(result.content[0].text);
+    assert.strictEqual(body.checksConsumed, 1);
+    assert.strictEqual(body.checksAvailable, 100);
+    assert.strictEqual(body.creditsConsumed, undefined);
+    assert.strictEqual(body.creditsAvailable, undefined);
+});
+
+/** Recursively collects every .ts file under dir (no fs.globSync: Node before 18.17 has no recursive readdirSync). */
+function collectTsFiles(dir, readdirSync, statSync, joinPath) {
+    const files = [];
+    for (const entry of readdirSync(dir)) {
+        const entryPath = joinPath(dir, entry);
+        if (statSync(entryPath).isDirectory()) {
+            files.push(...collectTsFiles(entryPath, readdirSync, statSync, joinPath));
+        } else if (entry.endsWith(".ts")) {
+            files.push(entryPath);
+        }
+    }
+    return files;
+}
+
+test("no request path under src/**, README.md or server.json mentions credits, rest.cryptoapis.io or an /aml/ prefix", async () => {
+    const { readFileSync, readdirSync, statSync } = await import("node:fs");
+    const { fileURLToPath } = await import("node:url");
+    const path = await import("node:path");
+    const packageRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+    const srcFiles = collectTsFiles(path.join(packageRoot, "src"), readdirSync, statSync, path.join);
+    assert.ok(
+        srcFiles.some((f) => f.includes(`${path.sep}src${path.sep}tools${path.sep}`)),
+        "the walk must find at least one file under src/tools/"
+    );
+    const files = [...srcFiles, path.join(packageRoot, "README.md"), path.join(packageRoot, "server.json")];
+
+    const forbidden = /credit|rest\.cryptoapis\.io|\/aml\//i;
+    // Allowed exceptions: the MCP resource URI scheme (cryptoapis://aml/...) and relative
+    // imports of the local "aml" tool directory (e.g. "./aml/index.js"), neither of which is
+    // an API request path or a mention of Blockchain API credits.
+    const allowed = /cryptoapis:\/\/aml\/|from ["']\.\.?\/aml\//;
+    for (const file of files) {
+        const text = readFileSync(file, "utf8");
+        const lines = text.split("\n");
+        lines.forEach((line, i) => {
+            if (forbidden.test(line) && !allowed.test(line)) {
+                assert.fail(`${file}:${i + 1} must not mention credits, rest.cryptoapis.io or /aml/: ${line}`);
+            }
+        });
+    }
 });

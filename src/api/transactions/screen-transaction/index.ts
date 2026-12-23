@@ -6,7 +6,7 @@ export type ScreenTransactionInput = ScreenTransactionRequest & RequestMetadata;
 export async function screenTransaction(client: CryptoApisHttpClient, input: ScreenTransactionInput) {
     return client.request<unknown>(
         "GET",
-        `/aml/transactions/${input.blockchain}/${encodeURIComponent(input.transactionHash)}`,
-        { query: { context: input.context } }
+        `/transactions/${input.blockchain}/${encodeURIComponent(input.transactionHash)}`,
+        { query: { context: input.context }, host: "aml" }
     );
 }

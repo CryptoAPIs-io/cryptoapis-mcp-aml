@@ -1,4 +1,4 @@
-import type { CryptoApisHttpClient, McpLogger, ToolCredits, ToolAnnotations } from "@cryptoapis-io/mcp-shared";
+import type { CryptoApisHttpClient, McpLogger, ToolChecks, ToolAnnotations } from "@cryptoapis-io/mcp-shared";
 import type * as z from "zod";
 
 export type McpToolDef<TSchema extends z.ZodTypeAny> = {
@@ -8,7 +8,8 @@ export type McpToolDef<TSchema extends z.ZodTypeAny> = {
     /** Behaviour hints (read-only, destructive, ...); pick a preset from mcp-shared. */
     annotations: ToolAnnotations;
     description: string;
-    credits?: ToolCredits;
+    /** AML is billed in checks (X-Checks-Consumed); the description already states the cost. */
+    checks: ToolChecks;
     inputSchema: TSchema;
     handler: (
         client: CryptoApisHttpClient,

@@ -1,5 +1,19 @@
 # @cryptoapis-io/mcp-aml
 
+## 0.5.0
+
+### Minor Changes
+
+- 477b166: AML tools now call the dedicated AML host (`https://aml.cryptoapis.io`, overridable via `CRYPTOAPIS_AML_BASE_URL`) with no `/aml` path prefix, and are billed in checks instead of Blockchain API credits. Responses surface `checksConsumed`/`checksAvailable` parsed from the `X-Checks-Consumed`/`X-Checks-Available` headers.
+- Adds the `kyt` tool: 23 actions covering KYT (Know Your Transaction) transfer and withdrawal attempt checks, source-of-funds traces, rules, alerts, a webhook, and customer data, all billed in AML checks and served from the AML host.
+
+### Patch Changes
+
+- Updated dependencies [477b166]
+- Updated dependencies [477b166]
+- Updated dependencies [477b166]
+  - @cryptoapis-io/mcp-shared@0.6.0
+
 ## 0.4.0
 
 ### Minor Changes
@@ -15,7 +29,7 @@
 
 ### Minor Changes
 
-- Add `get-address-exposure` and `list-address-exposure-paths` actions to the `aml` tool, exposing the AML exposure graph (FLEET-2652). These support a narrower 13-chain set (ethereum, binance-smart-chain, ethereum-classic, polygon, tron, bitcoin, bitcoin-cash, litecoin, dogecoin, dash, zcash, xrp, solana) than `screen-transaction`'s 19 chains; requests for an unsupported chain or an out-of-range `limit` are rejected before any HTTP call.
+- Add `get-address-exposure` and `list-address-exposure-paths` actions to the `aml` tool, exposing the AML exposure graph. These support a narrower 13-chain set (ethereum, binance-smart-chain, ethereum-classic, polygon, tron, bitcoin, bitcoin-cash, litecoin, dogecoin, dash, zcash, xrp, solana) than `screen-transaction`'s 19 chains; requests for an unsupported chain or an out-of-range `limit` are rejected before any HTTP call.
 
 ## 0.2.0
 
